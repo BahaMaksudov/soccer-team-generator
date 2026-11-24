@@ -22,6 +22,7 @@ import {
   Users,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import InstallAppPromo from "@/components/install/InstallAppPromo";
 import MarketingHeader from "@/components/marketing/MarketingHeader";
 import { BalanceBadge, Logo, MARKETING_NAV, SectionHead, TeamColumn, linkFocus } from "@/components/marketing/parts";
 import { marketingSports } from "@/lib/marketing/sports";
@@ -108,6 +109,8 @@ function Hero() {
             <a href="#how">See How It Works</a>
           </Button>
         </div>
+        {/* Install App tip — phones/tablets only, dismissible (client component; renders nothing on the server). */}
+        <InstallAppPromo className="mt-6 lg:hidden" />
         <p className="mt-6 text-sm text-muted-foreground">Soccer · Basketball · Volleyball · Football · and more</p>
       </div>
 

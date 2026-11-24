@@ -45,6 +45,7 @@ import {
   type ShellOrganization,
 } from "@/lib/appShell";
 import { cn } from "@/lib/cn";
+import InstallAppButton from "@/components/install/InstallAppButton";
 
 /**
  * UI-3 — interactive parts of the authenticated shell (navigation state,
@@ -477,6 +478,11 @@ export function AccountMenu({ data, mobile = false }: { data: ShellData; mobile?
                 Account
               </Link>
             </li>
+            {!mobile && (
+              <li>
+                <InstallAppButton onActivate={() => setOpen(false)} className={cn("flex min-h-11 w-full gap-3 rounded-tbp-sm px-3 text-left text-sm font-medium hover:bg-muted", focusRingLight)} />
+              </li>
+            )}
             <li>
               <SignOutButton onDark={false} />
             </li>
@@ -583,6 +589,7 @@ export function MobileBottomNav({ data }: { data: ShellData }) {
                 </div>
               ))}
               <div className="border-t border-border pt-1">
+                <InstallAppButton onActivate={() => close(false)} className={cn("flex min-h-12 w-full gap-3 rounded-tbp-sm px-3 text-left text-base font-medium hover:bg-muted [&_svg]:size-5 [&_svg]:text-primary", focusRingLight)} />
                 <SignOutButton onDark={false} className="min-h-12 text-base" />
               </div>
             </div>

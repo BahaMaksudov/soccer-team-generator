@@ -6,6 +6,7 @@ import { Menu, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Logo, MARKETING_NAV, linkFocus } from "@/components/marketing/parts";
 import { cn } from "@/lib/cn";
+import InstallAppButton from "@/components/install/InstallAppButton";
 
 /**
  * UI-1 — marketing homepage header. Section anchors + Sign In / Get Started
@@ -53,6 +54,7 @@ export default function MarketingHeader({ anchorBase = "" }: { anchorBase?: stri
               {n.label}
             </a>
           ))}
+          <InstallAppButton onActivate={() => setOpen(false)} className={cn("w-full px-2 py-3 font-medium text-primary [&_svg]:size-5", linkFocus)} />
           <div className="mt-3 grid grid-cols-2 gap-2">
             <Button asChild variant="outline" size="lg">
               <Link href="/login">Sign In</Link>

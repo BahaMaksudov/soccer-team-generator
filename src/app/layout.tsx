@@ -77,6 +77,8 @@ import LegacyChrome from "@/components/LegacyChrome";
 import ChromeBoundaryGuard from "@/components/ChromeBoundaryGuard";
 import { CHROME_HEADER, chromeModeFromHeader } from "@/lib/chrome";
 import GoogleAnalytics from "@/components/analytics/GoogleAnalytics";
+import InstallAppHost from "@/components/install/InstallAppHost";
+import { INSTALL_CAPTURE_SCRIPT } from "@/lib/installCapture";
 import { getTeamName } from "@/lib/settings";
 
 // UI-0 — design-system fonts (Archivo display / Manrope body), self-hosted from
@@ -94,6 +96,8 @@ export const metadata: Metadata = {
   // Installable app (src/app/manifest.ts): name under the home-screen icon / in the app switcher.
   applicationName: "TeamBalance Pro",
   appleWebApp: { capable: true, title: "TeamBalance", statusBarStyle: "default" },
+  // Next.js emits only the standard "mobile-web-app-capable"; older iOS versions still read the Apple name.
+  other: { "apple-mobile-web-app-capable": "yes" },
   // iOS must not turn scores, dates or times into phone-number links.
   formatDetection: { telephone: false },
   // Brand icons — generated from public/branding/teambalancefavicon.png (scaled, never cropped);
@@ -126,6 +130,10 @@ export default async function RootLayout({ children }: { children: React.ReactNo
 
   return (
     <html lang="en" className={fontVariableClasses}>
+      <head>
+        {/* Install App — keep the browser's install prompt even if it fires before hydration (src/components/install/installStore.ts). */}
+        <script dangerouslySetInnerHTML={{ __html: INSTALL_CAPTURE_SCRIPT }} />
+      </head>
       {/* Side safe areas: viewport-fit=cover lets landscape content reach under an iPhone notch (0 elsewhere). */}
       <body className="min-h-screen text-slate-900 relative overflow-x-hidden pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)]">
         {/* UI-1/UI-2 — old global chrome for every route except the redesigned homepage and auth screens. */}
@@ -133,6 +141,8 @@ export default async function RootLayout({ children }: { children: React.ReactNo
         {mode === "redesign" ? children : <LegacyChrome teamName={teamName}>{children}</LegacyChrome>}
         {/* GA4 — opt-in, Production hostname + allowlisted pages only (src/lib/analytics/ga.ts). */}
         <GoogleAnalytics />
+        {/* Install App — the one instruction sheet for every "Install App" entry. */}
+        <InstallAppHost />
       </body>
     </html>
   );
