@@ -651,6 +651,97 @@ describe("Telegram teams post — a re-created FunnyStuff match", () => {
   });
 });
 
+// ============================================================================ Spotlight saved message (hotfix)
+describe("Spotlight saved message — persistence, Telegram and isolation", () => {
+  const view = async (id: string) => (await spotView(id)).body.pick as { playerId: string; playerName: string; note: string | null; cycle: number };
+  async function picked(id: string) {
+    await attend(id, ["p1", "p2", "p3", "p4"]);
+    const r = await spot(id, "select");
+    expect(r.status).toBe(200);
+    return r.body.pick as { playerId: string; cycle: number };
+  }
+  const row = (id: string) => prisma.spotlightPick.findFirstOrThrow({ where: { matchId: id, status: "ACTIVE" }, select: { id: true, playerId: true, playerName: true, cycle: true, status: true, communityId: true, note: true, createdAt: true } });
+
+  it("a saved message is returned on every read; editing replaces it; the player, cycle and rotation never change", async () => {
+    const id = await match();
+    const first = await picked(id);
+    const before = await row(id);
+    expect((await spotNote(id, "Bring the match ball ⚽")).status).toBe(200);
+    expect((await view(id)).note).toBe("Bring the match ball ⚽"); // reload / reopen
+    expect((await view(id)).note).toBe("Bring the match ball ⚽");
+    expect((await spotNote(id, "  Bring   the pump  ")).body.pick.note).toBe("Bring the pump"); // normalized as before
+    const after = await row(id);
+    expect({ ...after, note: undefined }).toEqual({ ...before, note: undefined });
+    expect(after.playerId).toBe(first.playerId);
+    expect(await prisma.spotlightPick.count({ where: { matchId: id } })).toBe(1); // no redraw
+  });
+
+  it("an intentional removal clears it (still possible); over-long text is refused and the stored message is kept", async () => {
+    const id = await match();
+    await picked(id);
+    await spotNote(id, "Keep this");
+    expect((await spotNote(id, "x".repeat(201))).status).toBe(400);
+    expect((await view(id)).note).toBe("Keep this");
+    expect((await spotNote(id, "")).status).toBe(200);
+    expect((await view(id)).note).toBeNull();
+  });
+
+  it("two matches keep their own messages", async () => {
+    const [a, b] = [await match("ga", "2026-11-20"), await match("ga", "2026-11-27")];
+    await picked(a);
+    await attend(b, ["p1", "p2", "p3", "p4", "p5"]);
+    expect((await spot(b, "select")).status).toBe(200);
+    await spotNote(a, "Message A");
+    await spotNote(b, "Message B");
+    expect((await view(a)).note).toBe("Message A");
+    expect((await view(b)).note).toBe("Message B");
+  });
+
+  it("Telegram uses the persisted message only; an edit offers 'post updated' with the same player; removal drops the line", async () => {
+    const id = await match();
+    await attend(id, ["p1", "p2", "p3", "p4"]);
+    expect((await publishFor(id, [{ teamNumber: 1, shirtColor: "yellow", players: [{ id: "p1" }, { id: "p2" }] }, { teamNumber: 2, shirtColor: "blue", players: [{ id: "p3" }, { id: "p4" }] }])).status).toBe(200);
+    const name = (await spot(id, "select")).body.pick.playerName as string;
+    await spotNote(id, "Saved <text> & more");
+    const chatRef = (await prisma.telegramChat.findFirstOrThrow({ where: { groupId: "ga" } })).id;
+    expect((await call(pollRoute.POST(json("POST", { chatRef }), gm(A, id)))).status).toBe(201);
+    const pollId = (await prisma.telegramPoll.findFirstOrThrow({ where: { matchId: id } })).pollId;
+    const genId = (await prisma.teamGeneration.findUniqueOrThrow({ where: { matchId: id } })).id;
+    const post = (intent?: string) => call(closePostRoute.POST(json("POST", { pollId, teamGenerationId: genId, ...(intent ? { intent } : {}) }), g(A)));
+    expect((await post()).status).toBe(200);
+    expect(sentTexts().at(-1)!.endsWith(`Selected: ${name}\nSaved &lt;text&gt; &amp; more`)).toBe(true);
+    await spotNote(id, "");
+    expect((await post("post_updated")).status).toBe(200);
+    expect(sentTexts().at(-1)!.endsWith(`<b>\u{1F3B2} Random Player Spotlight</b>\nSelected: ${name}`)).toBe(true); // same player, no message line
+    expect(await prisma.spotlightPick.count({ where: { matchId: id } })).toBe(1);
+    expect(otherNetwork).toBe(0);
+  });
+
+  it("isolation: a MEMBER or another organization can neither read nor change the message", async () => {
+    const id = await match();
+    await picked(id);
+    await spotNote(id, "Owner's message");
+    await signInAs("member@example.test");
+    expect((await call(spotlightRoute.PATCH(json("PATCH", { note: "hijack" }), gm(A, id)))).status).toBe(404);
+    expect((await spotView(id)).status).toBe(404);
+    await signInAs("owner-b@example.test");
+    expect((await call(spotlightRoute.PATCH(json("PATCH", { note: "hijack" }), gm(A, id)))).status).toBe(404);
+    expect((await call(spotlightRoute.PATCH(json("PATCH", { note: "hijack" }), gm(B, id)))).status).toBe(404);
+    await signInAs("owner@example.test");
+    expect((await view(id)).note).toBe("Owner's message");
+  });
+
+  it("community scope is unchanged: a FunnyStuff pick keeps its community and message after edits", async () => {
+    await communities();
+    const id = await cmatch("c-fun");
+    await attend(id, FUN);
+    expect((await spot(id, "select")).status).toBe(200);
+    await spotNote(id, "FunnyStuff note");
+    await spotNote(id, "FunnyStuff note, edited");
+    expect(await row(id)).toMatchObject({ communityId: "c-fun", status: "ACTIVE", note: "FunnyStuff note, edited" });
+  });
+});
+
 // ============================================================================ Feature B
 describe("Random Player Spotlight", () => {
   const ROSTER = ["p1", "p2", "p3", "p4", "p5", "p6"];

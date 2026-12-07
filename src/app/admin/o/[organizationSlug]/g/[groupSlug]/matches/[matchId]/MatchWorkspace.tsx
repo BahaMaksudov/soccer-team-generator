@@ -1092,7 +1092,7 @@ export default function MatchWorkspace({
           onPanelModeChange={setPanelMode}
         />
         {/* Random Player Spotlight — saved per Match; part of the Telegram teams post (so a change refreshes its posted state). */}
-        <SpotlightCard organizationSlug={organizationSlug} groupSlug={groupSlug} matchId={m.id} attendanceKey={attendanceKey} onChanged={loadTeamsDelivery} />
+        <SpotlightCard key={m.id} organizationSlug={organizationSlug} groupSlug={groupSlug} matchId={m.id} attendanceKey={attendanceKey} onChanged={loadTeamsDelivery} />
         </>
         )}
         {published && !unpublishedPreviewOnScreen(panelMode) && (

@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Dices } from "lucide-react";
 import { adminTenantApiPath } from "@/lib/adminTenantApi";
 import { selectUnavailableReason } from "@/lib/spotlightAvailability";
+import { NOTE_INITIAL, canSaveNote, isDirty, noteEdited, noteFromServer, noteLength, saveRemovesMessage, type NoteState } from "@/lib/spotlightNote";
 
 /**
  * Random Player Spotlight (Match workspace, OWNER/ADMIN). One explicit "Select Random Player"
@@ -15,6 +16,10 @@ import { selectUnavailableReason } from "@/lib/spotlightAvailability";
  * (`attendanceKey`), when the page becomes visible again (iOS Safari restores tabs and
  * back/forward pages without re-running effects) and after every action — so the button never
  * stays disabled on a stale "nobody confirmed" answer. Whenever it is disabled, the reason is shown.
+ *
+ * The message box: the stored text (what Telegram posts) and the draft are kept apart
+ * (src/lib/spotlightNote.ts). A refresh never overwrites an unsaved edit; Save is enabled only for
+ * a loaded, changed draft; removing a stored message asks first; a failed save keeps the draft.
  */
 type View = {
   rotation?: { communityName: string | null };
@@ -42,8 +47,8 @@ export default function SpotlightCard({
 }) {
   const api = useMemo(() => adminTenantApiPath({ organizationSlug, groupSlug, path: `/matches/${encodeURIComponent(matchId)}/spotlight` }), [organizationSlug, groupSlug, matchId]);
   const [view, setView] = useState<View | null>(null);
-  const [note, setNote] = useState("");
-  const [savedNote, setSavedNote] = useState("");
+  const [noteState, setNoteState] = useState<NoteState>(NOTE_INITIAL);
+  const [confirmRemove, setConfirmRemove] = useState(false);
   const [busy, setBusy] = useState(false);
   const [loadFailed, setLoadFailed] = useState(false);
   const [message, setMessage] = useState<{ tone: "info" | "error" | "ok"; text: string } | null>(null);
@@ -51,18 +56,26 @@ export default function SpotlightCard({
   // newest read may update the card (an older, slower response never overwrites a newer one).
   const inFlight = useRef(false);
   const readSeq = useRef(0);
-  const savedNoteRef = useRef("");
 
-  const apply = useCallback((v: View) => {
+  const apply = useCallback((v: View, opts: { afterSave?: boolean } = {}) => {
     readSeq.current += 1; // any in-flight read is now older than this state
-    const saved = v.pick?.note ?? "";
     setView(v);
     setLoadFailed(false);
-    // Keep text the organizer is still typing; otherwise show the saved text.
-    setNote((cur) => (cur === savedNoteRef.current ? saved : cur));
-    savedNoteRef.current = saved;
-    setSavedNote(saved);
+    // Decided from the state as it is when React applies it: an unsaved edit is kept, otherwise the
+    // box shows the stored text (after a save: always the stored, normalized text).
+    setNoteState((prev) => noteFromServer(prev, v.pick?.note, opts));
   }, []);
+
+  // Another Match (client-side navigation can reuse this component): start from nothing, so no
+  // text, selection or message from the previous Match can show or be saved here.
+  useEffect(() => {
+    readSeq.current += 1;
+    setView(null);
+    setNoteState(NOTE_INITIAL);
+    setConfirmRemove(false);
+    setMessage(null);
+    setLoadFailed(false);
+  }, [api]);
 
   const reload = useCallback(async () => {
     const seq = ++readSeq.current;
@@ -101,11 +114,11 @@ export default function SpotlightCard({
       const res = await fetch(api, { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
       const d = await res.json().catch(() => ({}));
       if (res.ok) {
-        apply(d);
+        apply(d, { afterSave: method === "PATCH" });
         onChanged?.();
         return d;
       }
-      if (d?.view) apply(d.view);
+      if (d?.view) apply(d.view); // keeps the draft (it is an unsaved edit)
       setMessage({ tone: d?.code === "ALL_ATTENDEES_SELECTED" ? "info" : "error", text: d?.error ?? "Something went wrong." });
       return null;
     } catch {
@@ -117,15 +130,27 @@ export default function SpotlightCard({
     }
   }
 
-  async function saveNote() {
-    const d = await send("PATCH", { note });
-    if (d) setMessage({ tone: "ok", text: note.trim() ? "Text saved." : "Text removed." });
+  async function saveNote(confirmedRemoval = false) {
+    if (!canSaveNote(noteState, NOTE_MAX)) return;
+    // Clearing a stored message is allowed, but only on purpose.
+    if (saveRemovesMessage(noteState) && !confirmedRemoval) {
+      setConfirmRemove(true);
+      return;
+    }
+    setConfirmRemove(false);
+    const removing = noteState.draft.trim() === "";
+    const d = await send("PATCH", { note: noteState.draft });
+    if (d) setMessage({ tone: "ok", text: removing ? "Message removed." : "Message saved." });
   }
 
   const pick = view?.pick ?? null;
   const progress = view?.progress;
+  const note = noteState.draft;
+  const savedNote = noteState.saved ?? "";
+  const dirty = isDirty(noteState);
+  // The preview is what Telegram will post: the STORED text only, never the unsaved draft.
   const preview = pick ? ["\u{1F3B2} Random Player Spotlight", `Selected: ${pick.playerName}`, ...(savedNote.trim() ? [savedNote.trim()] : [])].join("\n") : null;
-  const noteChars = [...note].length;
+  const noteChars = noteLength(note);
   const unavailable = selectUnavailableReason(view, loadFailed);
   const rotationName = view?.rotation?.communityName ?? null;
 
@@ -208,21 +233,42 @@ export default function SpotlightCard({
                 value={note}
                 maxLength={NOTE_MAX * 2}
                 placeholder="e.g. Bring the match ball! ⚽"
-                onChange={(e) => setNote(e.target.value)}
+                disabled={noteState.saved === null}
+                onChange={(e) => {
+                  const value = e.target.value;
+                  setNoteState((prev) => noteEdited(prev, value));
+                  setConfirmRemove(false);
+                  setMessage(null);
+                }}
                 aria-describedby={`spotlight-note-count-${matchId}`}
               />
               <button
                 type="button"
                 className="inline-flex min-h-10 items-center rounded-full border border-input bg-card px-4 text-sm font-semibold hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
-                disabled={busy || note === savedNote || noteChars > NOTE_MAX}
-                onClick={saveNote}
+                disabled={busy || confirmRemove || !canSaveNote(noteState, NOTE_MAX)}
+                onClick={() => saveNote()}
               >
-                Save text
+                {busy ? "Saving…" : "Save text"}
               </button>
             </div>
             <p id={`spotlight-note-count-${matchId}`} className={`text-xs ${noteChars > NOTE_MAX ? "font-semibold text-destructive" : "text-muted-foreground"}`}>
               {noteChars}/{NOTE_MAX}
+              {dirty && !confirmRemove && <span className="ml-2 font-semibold text-accent-foreground" data-testid="spotlight-note-unsaved">Not saved yet — Telegram uses the saved message below.</span>}
             </p>
+            {confirmRemove && (
+              <div role="alertdialog" aria-labelledby={`spotlight-remove-${matchId}`} className="space-y-2 rounded-tbp-sm border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm">
+                <p id={`spotlight-remove-${matchId}`} className="font-semibold">Remove the message for {pick.playerName}?</p>
+                <p className="text-xs text-muted-foreground">The Telegram teams post will show only the selected player.</p>
+                <div className="flex flex-wrap gap-2">
+                  <button type="button" disabled={busy} onClick={() => saveNote(true)} className="inline-flex min-h-10 items-center rounded-full bg-destructive px-4 text-sm font-semibold text-destructive-foreground hover:bg-destructive/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50">
+                    Remove message
+                  </button>
+                  <button type="button" disabled={busy} onClick={() => setConfirmRemove(false)} className="inline-flex min-h-10 items-center rounded-full border border-input bg-card px-4 text-sm font-semibold hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50">
+                    Keep it
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
           <div>
             <p className="text-xs font-semibold">Added to the end of the Telegram teams post:</p>
